@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Start SmartTradeX" type="CompoundRunConfigurationType">
+    <toRun name="Backend (FastAPI)" type="ShConfigurationType" />
+    <toRun name="Frontend (Next.js)" type="ShConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>

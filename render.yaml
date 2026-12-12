@@ -1,0 +1,18 @@
+# Render Blueprint: deploys the SmartTradeX FastAPI backend for free.
+# Render dashboard -> New -> Blueprint -> pick this GitHub repo.
+services:
+  - type: web
+    name: smarttradex-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python seed.py
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATA_MODE
+        value: API
+      - key: JWT_SECRET
+        generateValue: true

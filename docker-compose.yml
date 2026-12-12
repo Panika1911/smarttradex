@@ -1,0 +1,27 @@
+# One-command start with PostgreSQL:  docker compose up --build
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: smarttradex
+      POSTGRES_PASSWORD: smarttradex
+      POSTGRES_DB: smarttradex
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg2://smarttradex:smarttradex@db:5432/smarttradex
+      DATA_MODE: API
+      JWT_SECRET: change-me-to-a-long-random-secret-string-0123456789
+    ports: ["8000:8000"]
+    depends_on: [db]
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports: ["3000:3000"]
+    depends_on: [backend]
+volumes:
+  pgdata:
