@@ -16,5 +16,9 @@ else
 fi
 [ -f .env ] || cp .env.example .env
 python seed.py
+# stop an older copy that is still running (otherwise: "address already in use")
+if command -v lsof >/dev/null 2>&1 && lsof -ti tcp:8000 >/dev/null 2>&1; then
+  echo ">> Stopping the copy already running on port 8000"; lsof -ti tcp:8000 | xargs kill 2>/dev/null || true; sleep 2
+fi
 echo ">> Backend starting: http://localhost:8000/docs"
 uvicorn main:app --reload --reload-dir app --port 8000
