@@ -13,11 +13,24 @@ export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   try { return localStorage.getItem("stx_token"); } catch { return null; }
 }
+// in-memory + per-tab cache of GET responses (see useApi); cleared whenever the user changes
+export const apiMemo = new Map<string, unknown>();
+export function dropApiCache() {
+  apiMemo.clear();
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith("stx:")).forEach((k) => sessionStorage.removeItem(k)); } catch { /* ignore */ }
+}
+/** Wakes the free-tier server early (it sleeps after 15 idle minutes). */
+export function wakeBackend() {
+  if (typeof window === "undefined") return;
+  fetch(`${API_URL}/api/health`, { cache: "no-store" }).catch(() => undefined);
+}
 export function setSession(token: string, user: unknown) {
+  dropApiCache();
   localStorage.setItem("stx_token", token);
   localStorage.setItem("stx_user", JSON.stringify(user));
 }
 export function clearSession() {
+  dropApiCache();
   localStorage.removeItem("stx_token");
   localStorage.removeItem("stx_user");
 }

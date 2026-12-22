@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { api, setSession } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { api, setSession, wakeBackend } from "@/lib/api";
 import { Logo } from "./shell";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
+  useEffect(() => { wakeBackend(); }, []); // start waking the server while the user types
   const [email, setEmail] = useState(mode === "login" ? "demo@smarttradex.app" : "");
   const [password, setPassword] = useState(mode === "login" ? "Demo@1234" : "");
   const [name, setName] = useState("");

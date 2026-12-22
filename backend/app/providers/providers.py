@@ -69,7 +69,7 @@ class MockProvider(MarketDataProvider):
 class YahooProvider(MarketDataProvider):
     """Free Yahoo Finance data through the open-source yfinance package (no API key)."""
     mode = "LIVE"
-    _hist: dict[tuple[str, int], tuple[float, pd.DataFrame]] = {}
+    _hist: dict[str, tuple[float, pd.DataFrame]] = {}
     _down_until = 0.0  # back off for a while after a network failure
 
     def _ticker(self, symbol: str) -> str:
@@ -78,29 +78,63 @@ class YahooProvider(MarketDataProvider):
             raise ProviderUnavailable(f"unknown symbol {symbol}")
         return meta["yahoo"]
 
-    def get_history(self, symbol: str, days: int = 400) -> pd.DataFrame:
-        if time.time() < YahooProvider._down_until:
-            raise ProviderUnavailable("yahoo temporarily unavailable")
-        key = (symbol, days)
-        hit = self._hist.get(key)
-        if hit and time.time() - hit[0] < 300:
-            return hit[1].copy()
-        try:
-            import yfinance as yf
-            period = "5d" if days <= 5 else ("1y" if days <= 250 else ("2y" if days <= 500 else "5y"))
-            raw = yf.download(self._ticker(symbol), period=period, interval="1d", progress=False,
-                              auto_adjust=False, multi_level_index=False, timeout=8)
-        except Exception as exc:  # network error, package missing...
-            YahooProvider._down_until = time.time() + 120
-            raise ProviderUnavailable(str(exc)) from exc
-        if raw is None or raw.empty:  # this one symbol has no data; Yahoo itself is fine
-            raise ProviderUnavailable(f"no yahoo data for {symbol}")
+    TTL = 120  # seconds a downloaded series is reused (quotes, charts, metrics and the AI all share it)
+
+    def _store(self, symbol: str, raw: pd.DataFrame) -> pd.DataFrame:
         df = raw.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna()
         df.index = pd.to_datetime(df.index).tz_localize(None)
         df.index.name = "date"
-        df = df.tail(days)
-        self._hist[key] = (time.time(), df)
-        return df.copy()
+        YahooProvider._hist[symbol] = (time.time(), df)
+        return df
+
+    def get_history(self, symbol: str, days: int = 400) -> pd.DataFrame:
+        hit = YahooProvider._hist.get(symbol)
+        # one download per symbol serves every request (quote = last 5 days, charts, metrics, AI = up to 2 years)
+        if hit and len(hit[1]) >= min(days, 480) and time.time() - hit[0] < self.TTL:
+            return hit[1].tail(days).copy()
+        if time.time() < YahooProvider._down_until:
+            if hit:  # Yahoo is having trouble: keep serving the last good copy
+                return hit[1].tail(days).copy()
+            raise ProviderUnavailable("yahoo temporarily unavailable")
+        try:
+            import yfinance as yf
+            raw = yf.download(self._ticker(symbol), period="5y" if days > 480 else "2y", interval="1d", progress=False,
+                              auto_adjust=False, multi_level_index=False, timeout=8, threads=False)
+        except Exception as exc:  # network error, package missing...
+            YahooProvider._down_until = time.time() + 120
+            if hit:
+                return hit[1].tail(days).copy()
+            raise ProviderUnavailable(str(exc)) from exc
+        if raw is None or raw.empty:  # this one symbol has no data; Yahoo itself is fine
+            if hit:
+                return hit[1].tail(days).copy()
+            raise ProviderUnavailable(f"no yahoo data for {symbol}")
+        return self._store(symbol, raw).tail(days).copy()
+
+    @classmethod
+    def prefetch(cls, symbols: list[str]) -> int:
+        """Download many symbols in ONE Yahoo request and fill the cache (used by the background warmer)."""
+        tick = {}
+        for s in symbols:
+            meta = universe.info(s)
+            if meta:
+                tick[meta["yahoo"]] = s
+        if not tick:
+            return 0
+        import yfinance as yf
+        raw = yf.download(list(tick), period="2y", interval="1d", progress=False, auto_adjust=False,
+                          group_by="ticker", timeout=20, threads=True)
+        n = 0
+        for yt, sym in tick.items():
+            try:
+                part = raw[yt] if len(tick) > 1 else raw
+                part = part.dropna(how="all")
+                if len(part) > 1:
+                    cls()._store(sym, part)
+                    n += 1
+            except Exception:
+                continue
+        return n
 
     _fund: dict[str, tuple[float, dict]] = {}
 

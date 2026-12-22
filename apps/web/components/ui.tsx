@@ -1,25 +1,42 @@
 "use client";
 import clsx from "clsx";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, apiMemo } from "@/lib/api";
 
 // ---------- data fetching hook (with loading / error states) ----------
+// Client-side cache: pages show the last data instantly, then refresh it in the background.
+function readCache<T>(path: string): T | null {
+  if (apiMemo.has(path)) return apiMemo.get(path) as T;
+  try {
+    const raw = typeof window !== "undefined" ? sessionStorage.getItem("stx:" + path) : null;
+    if (raw) { const v = JSON.parse(raw); apiMemo.set(path, v); return v as T; }
+  } catch { /* storage unavailable */ }
+  return null;
+}
+function writeCache(path: string, v: unknown) {
+  apiMemo.set(path, v);
+  try { sessionStorage.setItem("stx:" + path, JSON.stringify(v)); } catch { /* full or unavailable */ }
+}
 export function useApi<T = any>(path: string | null, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
+  const [data, setDataState] = useState<T | null>(() => (path ? readCache<T>(path) : null));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!path) return;
     let alive = true;
+    const cached = readCache<T>(path);
+    if (cached !== null) setDataState(cached);
     setLoading(true);
     api<T>(path)
-      .then((d) => alive && (setData(d), setError(null)))
-      .catch((e) => alive && setError(e.message))
+      .then((d) => { if (!alive) return; writeCache(path, d); setDataState(d); setError(null); })
+      .catch((e) => alive && cached === null && setError(e.message))
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, tick, ...deps]);
+  const setData = (v: T | null | ((p: T | null) => T | null)) =>
+    setDataState((prev) => { const n = typeof v === "function" ? (v as (p: T | null) => T | null)(prev) : v; if (path && n !== null) writeCache(path, n); return n; });
   return { data, error, loading, reload: () => setTick((t) => t + 1), setData };
 }
 

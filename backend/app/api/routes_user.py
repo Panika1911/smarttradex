@@ -18,15 +18,17 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ watchlists
+def _wl_row(symbol: str) -> dict:
+    q = market.quote(symbol)
+    m = market.metrics(symbol)
+    pred = market.prediction(symbol)
+    return {**q, "rsi14": m["rsi14"], "trend": m["trend"], "ai_trend": pred["trend"],
+            "ai_score": pred["probabilities"].get("BULLISH", 0)}
+
+
 def _wl_out(w: Watchlist) -> dict:
-    items = []
-    for i in w.items:
-        q = market.quote(i.symbol)
-        m = market.metrics(i.symbol)
-        from ..ml import trend_model
-        pred = trend_model.predict(market.history(i.symbol, 400)[0])
-        items.append({**q, "rsi14": m["rsi14"], "trend": m["trend"], "ai_trend": pred["trend"],
-                      "ai_score": pred["probabilities"].get("BULLISH", 0)})
+    # all rows are built in parallel and served from the cache
+    items = list(market._pool.map(_wl_row, [i.symbol for i in w.items]))
     return {"id": w.id, "name": w.name, "items": items}
 
 

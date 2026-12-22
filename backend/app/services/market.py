@@ -1,4 +1,5 @@
 """Market-data service: quotes, history, search, movers and screener metrics (with a small in-memory cache)."""
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -12,11 +13,32 @@ from ..providers.providers import get_chain
 from . import discovery, technical
 
 _cache: dict[tuple, tuple[float, object]] = {}
+_refreshing: set = set()
+_lock = threading.Lock()
+_bg = ThreadPoolExecutor(max_workers=4, thread_name_prefix="refresh")
+
+
+def _refresh(key, fn):
+    try:
+        _cache[key] = (time.time(), fn())
+    except Exception:
+        pass  # keep the old value; the next request will try again
+    finally:
+        with _lock:
+            _refreshing.discard(key)
 
 
 def _cached(key, ttl, fn):
+    """Stale-while-revalidate: a fresh value is returned as is; an old value is returned
+    IMMEDIATELY and refreshed in the background, so users never wait for Yahoo twice."""
     hit = _cache.get(key)
-    if hit and time.time() - hit[0] < ttl:
+    if hit:
+        if time.time() - hit[0] >= ttl:
+            with _lock:
+                start = key not in _refreshing
+                _refreshing.add(key)
+            if start:
+                _bg.submit(_refresh, key, fn)
         return hit[1]
     val = fn()
     _cache[key] = (time.time(), val)
@@ -56,9 +78,26 @@ def quote(symbol: str) -> dict:
             "data_mode": q.data_mode}
 
 
+_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="quotes")
+
+
 def quotes(symbols: list[str]) -> list[dict]:
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        return list(ex.map(quote, symbols))
+    return list(_pool.map(quote, symbols))
+
+
+def prediction(symbol: str) -> dict:
+    """AI trend prediction for one stock, cached for 5 minutes (the model only changes daily)."""
+    from ..ml import trend_model
+    return _cached(("p", symbol), 300, lambda: trend_model.predict(history(symbol, 400)[0]))
+
+
+def warm(symbols: list[str]) -> None:
+    """Fill every cache for these symbols so pages load from memory."""
+    for s in symbols:
+        try:
+            quote(s); metrics(s); prediction(s)
+        except Exception:
+            pass
 
 
 def detail(symbol: str) -> dict:

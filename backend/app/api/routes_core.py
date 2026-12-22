@@ -87,7 +87,7 @@ def overview():
 
 @router.get("/market/summary", tags=["Market"])
 def ai_market_summary():
-    return analysis.market_summary()
+    return market._cached(("summary",), 120, analysis.market_summary)
 
 
 @router.get("/stocks", tags=["Stocks"])
@@ -150,6 +150,10 @@ def anomalies(symbol: str):
 
 @router.get("/fraud", tags=["Fraud / Anomaly"])
 def anomalies_all():
+    return market._cached(("fraud",), 300, _anomalies_all)
+
+
+def _anomalies_all():
     out = []
     for s in universe.STOCK_SYMBOLS:
         sm = detector.summary(market.history(s, 400)[0])

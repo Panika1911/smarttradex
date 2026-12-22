@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import routes_core, routes_user
@@ -35,7 +36,37 @@ async def lifespan(_: FastAPI):
                 logging.getLogger("smarttradex").warning("background retrain failed: %s", exc)
 
         threading.Thread(target=_retrain, daemon=True).start()
+    _start_warmer()
     yield
+
+
+def _start_warmer():
+    """Background job: every 90 s download all tracked stocks in ONE Yahoo call and pre-compute
+    quotes, indicators and AI predictions, so every page is answered from memory."""
+    import threading
+    import time
+
+    from app.data import universe
+    from app.providers.providers import YahooProvider, get_chain
+    from app.services import market
+    log = logging.getLogger("smarttradex.warmer")
+
+    def loop():
+        while True:
+            t0 = time.time()
+            try:
+                syms = list(universe.ALL) + list(universe._DYNAMIC)
+                if any(isinstance(p, YahooProvider) for p in get_chain().providers):
+                    YahooProvider.prefetch(syms)
+                market.warm(syms)
+                from app.services import analysis
+                market._cache[("summary",)] = (time.time(), analysis.market_summary())
+            except Exception as exc:
+                log.warning("cache warm-up failed: %s", exc)
+            log.info("cache warmed in %.1fs", time.time() - t0)
+            time.sleep(90)
+
+    threading.Thread(target=loop, daemon=True, name="warmer").start()
 
 
 app = FastAPI(
@@ -45,6 +76,7 @@ app = FastAPI(
     description="AI-driven trading intelligence and paper-trading platform (academic prototype). "
                 "Virtual funds only. All AI output is analysis, not financial advice.",
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
                    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
